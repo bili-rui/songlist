@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>直播间点歌单</title>
+    <style>
+        /* --- 基础设置 --- */
+        :root {
+            --primary: #FF6B6B; /* 主题色：粉红 */
+            --bg: #f4f6f8;
+            --card-bg: rgba(255, 255, 255, 0.95);
+            --text: #333;
+        }
+
+        body {
+            font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        /* --- OBS 透明背景适配 (URL加 ?obs=1 开启) --- */
+        body.obs-mode { background: transparent; overflow: hidden; }
+        body.obs-mode .container { box-shadow: none; background: rgba(255,255,255,0.8); }
+
+        .container {
+            width: 100%;
+            max-width: 600px;
+            background: var(--card-bg);
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            padding: 30px;
+            backdrop-filter: blur(10px); /* 毛玻璃特效 */
+        }
+
+        h1 { margin: 0 0 20px 0; text-align: center; color: var(--primary); font-size: 24px; }
+
+        /* --- 搜索框 --- */
+        .search-wrapper { position: relative; margin-bottom: 25px; }
+        .search-box {
+            width: 100%;
+            padding: 15px 20px;
+            border-radius: 50px;
+            border: 2px solid #eee;
+            font-size: 16px;
+            outline: none;
+            box-sizing: border-box; /* 防止撑破容器 */
+            transition: all 0.3s;
+        }
+        .search-box:focus { border-color: var(--primary); box-shadow: 0 0 15px rgba(255, 107, 107, 0.2); }
+
+        /* --- 歌单列表 --- */
+        .song-list { list-style: none; padding: 0; margin: 0; max-height: 70vh; overflow-y: auto; }
+        
+        /* 滚动条美化 */
+        .song-list::-webkit-scrollbar { width: 6px; }
+        .song-list::-webkit-scrollbar-thumb { background: #ddd; border-radius: 3px; }
+
+        .song-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 15px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer; /* 鼠标变手型 */
+            transition: background 0.2s;
+            border-radius: 8px;
+        }
+        .song-item:hover { background-color: #fff0f0; }
+        .song-item:last-child { border-bottom: none; }
+
+        .info { display: flex; flex-direction: column; }
+        .song-name { font-weight: bold; font-size: 16px; }
+        .artist { font-size: 13px; color: #888; margin-top: 3px; }
+
+        .tag {
+            font-size: 12px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background: #eee;
+            color: #666;
+            white-space: nowrap;
+        }
+
+        /* --- 提示弹窗 --- */
+        .toast {
+            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.7); color: white; padding: 10px 20px;
+            border-radius: 50px; font-size: 14px; opacity: 0; transition: opacity 0.3s;
+            pointer-events: none;
+        }
+        .toast.show { opacity: 1; }
+
+    </style>
+</head>
+<body>
+
+    <div class="toast" id="toast">已复制点歌指令！</div>
+
+    <div class="container">
+        <h1>🎤 歌单列表 (<span id="count">0</span>首)</h1>
+        <div class="search-wrapper">
+            <input type="text" id="searchInput" class="search-box" placeholder="🔍 搜歌名、歌手...">
+        </div>
+        <ul class="song-list" id="songList">
+            </ul>
+    </div>
+
+    <script>
+        // ============================================
+        // 👇 在这里修改你的歌单 (注意格式)
+        // ============================================
+        const db = [
+            { name: "七里香", artist: "周杰伦", style: "流行" },
+            { name: "晴天", artist: "周杰伦", style: "流行" },
+            { name: "Love Story", artist: "Taylor Swift", style: "英文" },
+            { name: "你要跳舞吗", artist: "新裤子", style: "摇滚" },
+            { name: "乌梅子酱", artist: "李荣浩", style: "流行" },
+            { name: "恋爱循环", artist: "花泽香菜", style: "二次元" },
+            // 复制上面一行，改里面的字即可加歌
+        ];
+
+        // ============================================
+        // 👇 下面的代码不用动
+        // ============================================
+        
+        const listEl = document.getElementById('songList');
+        const searchInput = document.getElementById('searchInput');
+        const countEl = document.getElementById('count');
+        const toastEl = document.getElementById('toast');
+
+        // 渲染函数
+        function render(data) {
+            listEl.innerHTML = "";
+            countEl.innerText = data.length;
+            
+            if(data.length === 0) {
+                listEl.innerHTML = '<div style="text-align:center;color:#999;padding:20px">没找到这首歌，换一个试试？</div>';
+                return;
+            }
+
+            data.forEach(song => {
+                const li = document.createElement('li');
+                li.className = 'song-item';
+                // 点击复制功能
+                li.onclick = () => copyText(`点歌 ${song.name}`);
+                
+                li.innerHTML = `
+                    <div class="info">
+                        <span class="song-name">${song.name}</span>
+                        <span class="artist">${song.artist}</span>
+                    </div>
+                    <span class="tag">${song.style}</span>
+                `;
+                listEl.appendChild(li);
+            });
+        }
+
+        // 搜索逻辑
+        searchInput.addEventListener('input', (e) => {
+            const key = e.target.value.toLowerCase();
+            const filtered = db.filter(item => 
+                item.name.toLowerCase().includes(key) || 
+                item.artist.toLowerCase().includes(key) ||
+                item.style.toLowerCase().includes(key)
+            );
+            render(filtered);
+        });
+
+        // 复制并提示
+        function copyText(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                showToast(`已复制：${text}`);
+            });
+        }
+
+        function showToast(msg) {
+            toastEl.innerText = msg;
+            toastEl.classList.add('show');
+            setTimeout(() => toastEl.classList.remove('show'), 2000);
+        }
+
+        // OBS 模式检测 (如果网址里有 ?obs=1 则透明背景)
+        const urlParams = new URLSearchParams(window.location.search);
+        if(urlParams.get('obs') === '1') {
+            document.body.classList.add('obs-mode');
+        }
+
+        // 初始化
+        render(db);
+    </script>
+</body>
+</html>
